@@ -140,13 +140,25 @@ func startInOwnGroup(t *testing.T, cmd *exec.Cmd) {
 	t.Cleanup(func() { _ = unix.Kill(-pgid, unix.SIGKILL) })
 }
 
-// waitInBackground waits for a started cmd on its own goroutine and closes
-// the returned channel once the wait returns, so a test can ask whether the
+// waitInBackground waits for a started cmd on its own goroutine and sends
+// the wait's result on the returned channel, so a test can ask whether the
 // child is still running without blocking on it.
 func waitInBackground(cmd *exec.Cmd) <-chan error {
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	return done
+}
+
+// requireWaited fails the test unless err is what cmd.Wait returns once it
+// has collected the child's status: nil, or an *exec.ExitError. Any other
+// error means the wait itself failed, which leaves cmd.ProcessState nil for
+// the caller that reads it next.
+func requireWaited(t *testing.T, err error) {
+	t.Helper()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		t.Fatalf("wait for the stand-in: %v", err)
+	}
 }
 
 // itemHolds reports whether the fixture's own svc-1 item holds "hello".
@@ -356,7 +368,8 @@ func TestSecurityWriteArgvKilledDuringTheDelayStoresNothing(t *testing.T) {
 		t.Fatalf("kill the stand-in's group: %v", err)
 	}
 	select {
-	case <-done:
+	case err := <-done:
+		requireWaited(t, err)
 	case <-time.After(5 * time.Second):
 		t.Fatalf("the stand-in outlived a group kill")
 	}
@@ -391,7 +404,7 @@ func TestSecurityWriteArgvDelaysAfterStoring(t *testing.T) {
 	if err := unix.Kill(-cmd.Process.Pid, unix.SIGKILL); err != nil {
 		t.Fatalf("kill the stand-in's group: %v", err)
 	}
-	<-done
+	requireWaited(t, <-done)
 	if !itemHolds(f) {
 		t.Fatalf("the stored item changed after the kill")
 	}
@@ -482,7 +495,8 @@ func TestSecurityWriteArgvHeartbeatStopsWithTheLeader(t *testing.T) {
 	// anything other than the leader's own loop would keep going after this.
 	SendSIGTERM(t, cmd.Process.Pid)
 	select {
-	case <-done:
+	case err := <-done:
+		requireWaited(t, err)
 	case <-time.After(5 * time.Second):
 		t.Fatalf("the leader outlived SIGTERM")
 	}
