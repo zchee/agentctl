@@ -17,8 +17,10 @@
 package desktop
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -67,16 +69,23 @@ func TestTestingWorldConstruction(t *testing.T) {
 			if err != nil || len(rows) != 0 {
 				t.Fatalf("fixture table listing = %+v, %v; want no rows", rows, err)
 			}
-			wantDevice, err := StatDevice(root)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tt.fakeStat {
-				wantDevice = 12345
+			wantDevice, wantErr := uint64(12345), error(nil)
+			if !tt.fakeStat {
+				wantDevice, wantErr = StatDevice(root)
+				switch {
+				case runtime.GOOS != "darwin":
+					// The real reader exists only on macOS. Elsewhere the
+					// world must hand its refusal through unchanged.
+					if !errors.Is(wantErr, ErrUnsupportedPlatform) {
+						t.Fatalf("StatDevice off macOS = %d, %v; want a refusal", wantDevice, wantErr)
+					}
+				case wantErr != nil:
+					t.Fatal(wantErr)
+				}
 			}
 			device, err := world.DeviceOf(root)
-			if err != nil || device != wantDevice {
-				t.Fatalf("DeviceOf = %d, %v; want %d", device, err, wantDevice)
+			if !errors.Is(err, wantErr) || device != wantDevice {
+				t.Fatalf("DeviceOf = %d, %v; want %d, %v", device, err, wantDevice, wantErr)
 			}
 		})
 	}
