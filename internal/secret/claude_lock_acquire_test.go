@@ -19,6 +19,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,6 +29,7 @@ import (
 	"github.com/zchee/agentctl/internal/config"
 	"github.com/zchee/agentctl/internal/errs"
 	"github.com/zchee/agentctl/internal/runtime/cleanup"
+	"github.com/zchee/agentctl/internal/runtime/proc/proctest"
 )
 
 // observedLockFS records real operations and lets a test arrange filesystem
@@ -377,6 +380,7 @@ func TestPeerLocksSingleBreak(t *testing.T) {
 		"error: retaken lock is never broken again":      {retake: true},
 		"error: completed break survives record failure": {failRecord: true},
 	}
+	observable := proctest.Observable(t)
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -415,6 +419,29 @@ func TestPeerLocksSingleBreak(t *testing.T) {
 				}
 			}
 			got, err := AcquirePeerLocks(t.Context(), subject, paths, nil, seams)
+			if !observable {
+				// A break needs proof that no stopped peer holds the lock,
+				// and that proof is the process table. Unread, every arm
+				// ends in the same refusal: before the sampling wait, and
+				// with the stale lock still in place.
+				failure, ok := errors.AsType[*AcquireError](err)
+				if !ok || !isErrorType[*HolderUnreadableError](err) {
+					t.Fatalf("AcquirePeerLocks() = %+v, %v; want the unreadable-holder refusal", got, err)
+				}
+				if draft := failure.BreakRecord; draft == nil || draft.Outcome != OutcomeAbandoned || draft.Reason != ReasonHolderUnreadable {
+					t.Fatalf("break record = %+v, want abandoned for an unreadable holder", draft)
+				}
+				if slices.ContainsFunc(fs.ops, func(op string) bool { return strings.HasPrefix(op, "rmdir ") }) {
+					t.Fatalf("a lock was removed without holder evidence: %v", fs.ops)
+				}
+				if len(clock.sleeps) != 0 {
+					t.Fatalf("the refusal must come before the sampling wait: %v", clock.sleeps)
+				}
+				if _, err := os.Lstat(primary); err != nil {
+					t.Fatalf("the stale lock must stay in place: %v", err)
+				}
+				return
+			}
 			var record *BreakDraft
 			if tt.failRecord {
 				failure, ok := errors.AsType[*AcquireError](err)

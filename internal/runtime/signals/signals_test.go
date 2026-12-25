@@ -25,6 +25,7 @@ import (
 
 	"github.com/zchee/agentctl/internal/runtime/cleanup"
 	"github.com/zchee/agentctl/internal/runtime/proc"
+	"github.com/zchee/agentctl/internal/runtime/proc/proctest"
 	"github.com/zchee/agentctl/internal/runtime/signals"
 )
 
@@ -58,6 +59,34 @@ func childGone(t *testing.T, pid int) bool {
 	return err != nil || current.Holder == proc.HolderDead
 }
 
+// registerLive registers a running child with c and reports whether the
+// teardown now owns it. RegisterChild needs the child's start identity, so
+// it must accept exactly where processes are observable and refuse
+// everywhere else; the caller of a refused registration then checks that
+// the child was left alone.
+func registerLive(t *testing.T, c *signals.Controller, pid int) bool {
+	t.Helper()
+	_, ok := c.RegisterChild(pid)
+	if want := proctest.Observable(t); ok != want {
+		t.Fatalf("RegisterChild(live child %d) ok = %t, want %t", pid, ok, want)
+	}
+	return ok
+}
+
+// requireLeftRunning fails the test unless child, whose registration the
+// controller refused, is still running once the teardown has finished: a
+// process whose identity cannot be read must never be signalled. The kernel
+// is asked without collecting the child, so the wait that owns it still
+// sees its exit.
+func requireLeftRunning(t *testing.T, child *exec.Cmd) {
+	t.Helper()
+	var status syscall.WaitStatus
+	got, err := syscall.Wait4(child.Process.Pid, &status, syscall.WNOHANG, nil)
+	if err != nil || got != 0 {
+		t.Fatalf("the teardown ended an unregistered child (pid %d): wait4 = %d, %v, status %#x", child.Process.Pid, got, err, status)
+	}
+}
+
 func TestControllerSignalTeardown(t *testing.T) {
 	tests := map[string]struct {
 		signal   syscall.Signal
@@ -80,9 +109,7 @@ func TestControllerSignalTeardown(t *testing.T) {
 
 			child := startChild(t, "sleep", "30")
 			pid := child.Process.Pid
-			if _, ok := c.RegisterChild(pid); !ok {
-				t.Fatalf("RegisterChild refused a live child (pid %d)", pid)
-			}
+			registered := registerLive(t, c, pid)
 
 			// The cleanup registry must run only after the children are
 			// gone: it releases lock directories a child could still be
@@ -108,6 +135,10 @@ func TestControllerSignalTeardown(t *testing.T) {
 			}
 			if fired != tt.signal {
 				t.Errorf("Fired = %v, want %v", fired, tt.signal)
+			}
+			if !registered {
+				requireLeftRunning(t, child)
+				return
 			}
 
 			if err := child.Wait(); err == nil {
@@ -154,15 +185,17 @@ func TestControllerKillEscalation(t *testing.T) {
 			if _, err := io.ReadFull(stdout, ready); err != nil {
 				t.Fatalf("waiting for the child's trap: %v", err)
 			}
-			if _, ok := c.RegisterChild(child.Process.Pid); !ok {
-				t.Fatalf("RegisterChild refused a live child (pid %d)", child.Process.Pid)
-			}
+			registered := registerLive(t, c, child.Process.Pid)
 
 			if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 				t.Fatalf("sending TERM to the test process: %v", err)
 			}
 			<-ctx.Done()
 			c.Wait()
+			if !registered {
+				requireLeftRunning(t, child)
+				return
+			}
 
 			if err := child.Wait(); err == nil {
 				t.Error("the child exited cleanly, want a KILL death")
@@ -197,11 +230,13 @@ func TestSpawnWindowCoversRegistration(t *testing.T) {
 			// The teardown is sweeping now; the open window is what keeps
 			// it looking while this registration is still on its way.
 			child := startChild(t, "sleep", "30")
-			if _, ok := c.RegisterChild(child.Process.Pid); !ok {
-				t.Fatalf("RegisterChild refused a live child (pid %d)", child.Process.Pid)
-			}
+			registered := registerLive(t, c, child.Process.Pid)
 			release()
 			c.Wait()
+			if !registered {
+				requireLeftRunning(t, child)
+				return
+			}
 
 			if err := child.Wait(); err == nil {
 				t.Error("the child exited cleanly, want a signal death")
@@ -242,11 +277,11 @@ func TestRegisterChild(t *testing.T) {
 		pid  func(t *testing.T) int
 		want bool
 	}{
-		"success: a live child registers": {
+		"success: a live child registers where its start identity is readable": {
 			pid: func(t *testing.T) int {
 				return startChild(t, "sleep", "30").Process.Pid
 			},
-			want: true,
+			want: proctest.Observable(t),
 		},
 		"error: a process id that names nothing is refused": {
 			pid: func(t *testing.T) int {

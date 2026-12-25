@@ -25,6 +25,8 @@ import (
 
 	gocmp "github.com/google/go-cmp/cmp"
 	"golang.org/x/sys/unix"
+
+	"github.com/zchee/agentctl/internal/runtime/proc/proctest"
 )
 
 func writeCodexFile(t *testing.T, path string, data []byte) {
@@ -195,7 +197,10 @@ func TestDaemonEvidence(t *testing.T) {
 		body string
 		kind DaemonKind
 		old  bool
-	}{"success: own pid": {fmt.Sprintf(`{"pid":%d,"future":[1,2,3]}`, os.Getpid()), DaemonAlive, false}, "success: zero pid": {`{"pid":0}`, DaemonArtefact, false}, "success: dead pid": {`{"pid":4294967294}`, DaemonArtefact, false}, "success: recycled": {fmt.Sprintf(`{"pid":%d}`, os.Getpid()), DaemonRecycled, true}, "error: torn record": {`{"pid":`, DaemonUnreadable, false}, "error: nonobject": {`12`, DaemonUnreadable, false}, "error: empty": {``, DaemonUnreadable, false}}
+		// observes marks a verdict only the process table can give.
+		observes bool
+	}{"success: own pid": {fmt.Sprintf(`{"pid":%d,"future":[1,2,3]}`, os.Getpid()), DaemonAlive, false, false}, "success: zero pid": {`{"pid":0}`, DaemonArtefact, false, false}, "success: dead pid": {`{"pid":4294967294}`, DaemonArtefact, false, true}, "success: recycled": {fmt.Sprintf(`{"pid":%d}`, os.Getpid()), DaemonRecycled, true, true}, "error: torn record": {`{"pid":`, DaemonUnreadable, false, false}, "error: nonobject": {`12`, DaemonUnreadable, false, false}, "error: empty": {``, DaemonUnreadable, false, false}}
+	observable := proctest.Observable(t)
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			for _, leaf := range []string{"app-server.pid", "daemon.pid"} {
@@ -208,8 +213,15 @@ func TestDaemonEvidence(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				if got := DaemonEvidence(t.Context(), home); got.Kind != tt.kind {
-					t.Fatalf("%s evidence=%+v want %s", leaf, got, tt.kind)
+				// Where the process table cannot be read, a recorded pid
+				// may still be running: it is never called gone or
+				// recycled, so the evidence stays at alive.
+				want := tt.kind
+				if tt.observes && !observable {
+					want = DaemonAlive
+				}
+				if got := DaemonEvidence(t.Context(), home); got.Kind != want {
+					t.Fatalf("%s evidence=%+v want %s", leaf, got, want)
 				}
 			}
 		})

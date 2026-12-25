@@ -30,6 +30,7 @@ import (
 
 	"github.com/zchee/agentctl/internal/config"
 	"github.com/zchee/agentctl/internal/runtime/proc"
+	"github.com/zchee/agentctl/internal/runtime/proc/proctest"
 )
 
 // fakeClock is a Clock every test can steer: both readings move only
@@ -358,9 +359,12 @@ func TestARecordWhoseProcessIsGoneIsALeak(t *testing.T) {
 		t.Fatalf("Wait() = %v", err)
 	}
 
+	// Gone has to be proved, and the proof is the process table: where it
+	// cannot be read the answer is "not gone", whatever became of the
+	// process.
 	gone := &HeldLockRecord{WriterPID: uint32(pid)}
-	if !gone.WriterIsGone(t.Context()) {
-		t.Errorf("an exited process must read as gone")
+	if got, want := gone.WriterIsGone(t.Context()), proctest.Observable(t); got != want {
+		t.Errorf("WriterIsGone() of an exited process = %t, want %t", got, want)
 	}
 }
 
@@ -373,21 +377,27 @@ func TestALiveProcessThatDidNotWriteTheRecordIsGoneToo(t *testing.T) {
 	// real leak for as long as it ran.
 	recycled := "1999-12-31T23:59:59.000001Z"
 	record := &HeldLockRecord{WriterPID: uint32(os.Getpid()), WriterStartTime: &recycled}
-	if !record.WriterIsGone(t.Context()) {
-		t.Errorf("a mismatched start identity must read as gone")
+	// The mismatch is only visible in the process table; unread, it proves
+	// nothing and the writer is not called gone.
+	if got, want := record.WriterIsGone(t.Context()), proctest.Observable(t); got != want {
+		t.Errorf("WriterIsGone() of a mismatched start identity = %t, want %t", got, want)
 	}
 }
 
 func TestTheWriterOfARecordWithItsOwnIdentityIsNotGone(t *testing.T) {
 	t.Parallel()
 
-	self, err := proc.Lookup(t.Context(), os.Getpid())
-	if err != nil {
-		t.Fatalf("Lookup(self) = %v", err)
-	}
-	identity := self.StartIdentity()
-	if identity == "" {
-		t.Fatalf("this process must have a readable start identity")
+	// Where the process table cannot be read no identity can be compared,
+	// so any recorded one must leave the live writer in place.
+	identity := "1999-12-31T23:59:59.000001Z"
+	if proctest.Observable(t) {
+		self, err := proc.Lookup(t.Context(), os.Getpid())
+		if err != nil {
+			t.Fatalf("Lookup(self) = %v", err)
+		}
+		if identity = self.StartIdentity(); identity == "" {
+			t.Fatalf("this process must have a readable start identity")
+		}
 	}
 	record := &HeldLockRecord{WriterPID: uint32(os.Getpid()), WriterStartTime: &identity}
 	if record.WriterIsGone(t.Context()) {

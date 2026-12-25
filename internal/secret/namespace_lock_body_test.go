@@ -25,6 +25,7 @@ import (
 	gocmp "github.com/google/go-cmp/cmp"
 
 	"github.com/zchee/agentctl/internal/runtime/proc"
+	"github.com/zchee/agentctl/internal/runtime/proc/proctest"
 )
 
 func TestTheBodySerializesToTheStoreFormatByteForByte(t *testing.T) {
@@ -81,6 +82,14 @@ func TestAcquiringWritesABodyNamingThisProcess(t *testing.T) {
 	}
 	if body.AcquiredAt == "" {
 		t.Errorf("the body records when it was taken")
+	}
+	if !proctest.Observable(t) {
+		// The holder cannot read its own start identity here, and must
+		// record that as absent rather than invent one.
+		if body.PIDStartTime != nil {
+			t.Errorf("pid_start_time = %q, want none where the start identity is unreadable", *body.PIDStartTime)
+		}
+		return
 	}
 	rec, err := proc.Lookup(t.Context(), os.Getpid())
 	if err != nil {
