@@ -97,7 +97,10 @@ func TestEnvQuotingInRealShell(t *testing.T) {
 			spec := ExportSpec{SecureStorageDir: "/path with ' quotes/$(printf expanded)/`printf expanded`", ConfigDir: "/session\\with ' spaces", MCPConfig: "/mcp/$(printf expanded)/`printf expanded`/'/mcp.json"}
 			script := "shopt -s expand_aliases 2>/dev/null || true\nfunction claude() { printf '%s\\n' \"$@\"; }\n" + RenderEnv(spec, cli.ShellBash) + "\nprintf '%s\\n' \"$CLAUDE_SECURESTORAGE_CONFIG_DIR\" \"$CLAUDE_CONFIG_DIR\" \"${CLAUDE_CODE_OAUTH_TOKEN-unset}\"\neval 'claude user-argument'\n"
 			cmd := exec.CommandContext(t.Context(), tt.shell, "-c", script)
-			cmd.Env = []string{"PATH=/usr/bin:/bin", "CLAUDE_CODE_OAUTH_TOKEN=should-be-removed"}
+			// zsh sources the user's .zshenv even for -c, and whatever that
+			// file prints lands in the compared output. An empty ZDOTDIR
+			// keeps the developer's startup files out of the test.
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "CLAUDE_CODE_OAUTH_TOKEN=should-be-removed", "ZDOTDIR=" + t.TempDir()}
 			got, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("shell: %v: %s", err, got)
