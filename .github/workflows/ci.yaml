@@ -91,16 +91,20 @@ jobs:
       - name: Test
         run: go test -count=1 ./...
       - name: Test the testing build
-        # Its own gate: the untagged Test step above still fails on Linux,
-        # and the default success() condition would skip this step with it.
+        # Its own gate: the default success() condition would skip this step
+        # whenever the untagged Test step above fails, and one step's failure
+        # must not hide the other's.
         if: ${{ !cancelled() }}
         # The fake security(1) is a POSIX shell script, so the testing build's
         # keychain writes and the swap and refresh scripts run here too, under
         # dash. Left out until Linux support lands, because process
-        # observation is darwin-only (these already failed on linux/amd64 at
-        # aaa26c1): ./internal/secret, ./internal/runtime/signals and
-        # ./internal/provider/codex, and from the root package's scripts
-        # e2e_accounts and e2e_swap. The root package runs its scripts below.
+        # observation is darwin-only: ./internal/provider/codex, whose
+        # TestLoginChildCancellationAndSpawnFailure still fails here, and
+        # from the root package's scripts e2e_accounts and e2e_swap.
+        # ./internal/secret and ./internal/runtime/signals were left out for
+        # the same reason; their tests now assert the refusal off macOS and
+        # pass here, and they have not been added to the list yet. The root
+        # package runs its scripts below.
         run: |
           go test -tags agentctl_testing -count=1 \
             ./fixtures \
