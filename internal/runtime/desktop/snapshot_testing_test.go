@@ -48,9 +48,7 @@ func TestTestingWorldConstruction(t *testing.T) {
 				if err := os.MkdirAll(bin, 0o700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(bin, "stat"), []byte("#!/bin/sh\nprintf '12345\\n'\n"), 0o700); err != nil {
-					t.Fatal(err)
-				}
+				writeProgram(t, filepath.Join(bin, "stat"), "#!/bin/sh\nprintf '12345\\n'\n", 0o700)
 			}
 			dataDir := filepath.Join(root, "data")
 			world, err := testingWorld(dataDir)
@@ -112,9 +110,7 @@ printf '  18446744073709551615\n'
 		t.Run(name, func(t *testing.T) {
 			stat := filepath.Join(t.TempDir(), "stat")
 			if !tt.missing {
-				if err := os.WriteFile(stat, []byte("#!/bin/sh\n"+tt.body), 0o700); err != nil {
-					t.Fatal(err)
-				}
+				writeProgram(t, stat, "#!/bin/sh\n"+tt.body, 0o700)
 			}
 			device, err := fakeDevice(stat, "a path with spaces")
 			if (err != nil) != tt.wantErr {

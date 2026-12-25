@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -92,13 +93,28 @@ esac
 : > "$(dirname "$0")/launched"
 `
 
+// writeProgram writes a stand-in program that the test is about to run.
+//
+// It holds syscall.ForkLock for reading from the open to the close. A child
+// forked while the file is open for writing inherits that descriptor until
+// it execs, and for as long as any process holds one Linux refuses to run
+// the file ("text file busy"). The parallel subtests here fork all the time;
+// every fork takes ForkLock for writing, so none can land in that window.
+func writeProgram(t *testing.T, path, body string, perm os.FileMode) {
+	t.Helper()
+	syscall.ForkLock.RLock()
+	err := os.WriteFile(path, []byte(body), perm)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func newFakeSystem(t *testing.T, markers ...string) (*System, *fakeWorld) {
 	t.Helper()
 	dir := t.TempDir()
 	for name, body := range map[string]string{"osascript": fakeOsascript, "open": fakeOpen} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		writeProgram(t, filepath.Join(dir, name), body, 0o755)
 	}
 	for _, m := range markers {
 		name, body, _ := strings.Cut(m, "=")
