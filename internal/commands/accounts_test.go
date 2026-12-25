@@ -28,6 +28,7 @@ import (
 
 	"github.com/zchee/agentctl/internal/config"
 	"github.com/zchee/agentctl/internal/provider/claude"
+	"github.com/zchee/agentctl/internal/runtime/proc/proctest"
 	"github.com/zchee/agentctl/internal/secret"
 	"github.com/zchee/agentctl/internal/testutil"
 )
@@ -370,7 +371,7 @@ func TestAccountsShow(t *testing.T) {
 	// shown alive there; on such a platform only its pid and the time it
 	// took the lock are checked.
 	holder := []string{fmt.Sprintf("pid %d (alive), taken 2026-09-08T00:00:00Z", os.Getpid())}
-	if !processesObservable(t) {
+	if !proctest.Observable(t) {
 		holder = []string{fmt.Sprintf("pid %d (", os.Getpid()), "), taken 2026-09-08T00:00:00Z"}
 	}
 

@@ -27,6 +27,7 @@ import (
 
 	"github.com/zchee/agentctl/internal/config"
 	"github.com/zchee/agentctl/internal/provider/claude"
+	"github.com/zchee/agentctl/internal/runtime/proc/proctest"
 	"github.com/zchee/agentctl/internal/secret"
 	"github.com/zchee/agentctl/internal/testutil"
 )
@@ -210,7 +211,7 @@ func TestDoctorHeldRecordAndNamespaceBody(t *testing.T) {
 	}
 	// Off macOS proc.Lookup refuses, so the holder, this very process,
 	// cannot be shown alive there.
-	if processesObservable(t) && !strings.Contains(output, "(alive)") {
+	if proctest.Observable(t) && !strings.Contains(output, "(alive)") {
 		t.Errorf("the real holder is not reported alive:\n%s", output)
 	}
 	record := secret.HeldLockRecord{WriterPID: uint32(os.Getpid()), Tree: secret.TreeLive, StoreDir: fixture.Home(), Paths: []string{filepath.Join(fixture.Home(), secret.RefreshLockName)}, TakenAt: time.Now().UTC().Format(time.RFC3339Nano)}
